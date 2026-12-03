@@ -1,0 +1,37 @@
+:root {
+  /* Couleurs principales */
+  --color-primary: #4A90E2;
+  --color-primary-hover: #357ABD;
+  --color-accent: #46B69E;
+  --color-accent-hover: #389A85;
+  --color-boat: #8B5CF6;
+
+  /* États calendrier & alertes */
+  --color-open-bg: #A7D7B5;
+  --color-closed-bg: #E5A49B;
+  --color-special-bg: #8892B0;
+  --color-danger: #DC2626;
+  --color-warning: #F59E0B;
+
+  /* Neutres */
+  --color-bg: #F8FAFC;
+  --color-surface: #FFFFFF;
+  --color-border: #E2E8F0;
+  --color-text: #1E293B;
+  --color-text-muted: #64748B;
+
+  /* Géométrie */
+  --radius-sm: 4px;
+  --radius-md: 8px;
+  --radius-pill: 9999px;
+  --shadow-card: 0 2px 8px rgba(0, 0, 0, 0.06);
+  --sidebar-width: 220px;
+  --header-height: 64px;
+
+  /* Pastilles calendrier & popup inscrits */
+  --color-spots-bg: #C59B82;
+  --color-registered-bg: #E2BF59;
+  --color-reg-boat-bg: #9D84F6;
+  --color-reg-sub-bg: #747C84;
+  --color-reg-daily-bg: #F3F4F6;
+}
