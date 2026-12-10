@@ -4,6 +4,8 @@ import { createRouter, createWebHistory } from 'vue-router'
 import PublicLayout from '@/layouts/PublicLayout.vue'
 import AdminLayout from '@/layouts/AdminLayout.vue'
 
+import { useAuthStore } from '@/stores/authStore'
+
 const routes = [
   // ==========================================
   // ZONE PUBLIQUE & MEMBRES (Header + Footer complet)
@@ -38,14 +40,20 @@ const routes = [
       },
       {
         path: 'reservation/recapitulatif',
-        name: 'order-summary',
-        component: () => import('@/views/member/OrderSummaryView.vue'),
+        name: 'booking-summary',
+        component: () => import('@/views/member/BookingSummaryView.vue'),
+        meta: { requiresAuth: true },
+      },
+      {
+        path: 'reservation/paiement',
+        name: 'booking-payment',
+        component: () => import('@/views/member/BookingPaymentView.vue'),
         meta: { requiresAuth: true },
       },
       {
         path: 'reservation/confirmation',
         name: 'booking-confirmation',
-        component: () => import('@/views/member/ConfirmationView.vue'),
+        component: () => import('@/views/member/BookingConfirmationView.vue'),
         meta: { requiresAuth: true },
       },
       {
@@ -60,21 +68,6 @@ const routes = [
         component: () => import('@/views/member/ProfileEditView.vue'),
         meta: { requiresAuth: true },
       },
-      {
-  path: 'reservation/recapitulatif',
-  name: 'booking-summary',
-  component: () => import('@/views/member/BookingSummaryView.vue'),
-},
-{
-  path: 'reservation/paiement',
-  name: 'booking-payment',
-  component: () => import('@/views/member/BookingPaymentView.vue'),
-},
-{
-  path: 'reservation/confirmation',
-  name: 'booking-confirmation',
-  component: () => import('@/views/member/BookingConfirmationView.vue'),
-},
     ],
   },
 
@@ -136,7 +129,6 @@ const routes = [
 const router = createRouter({
   history: createWebHistory(import.meta.env.BASE_URL),
   routes,
-  // Remonte en haut de page à chaque changement de route
   scrollBehavior() {
     return { top: 0 }
   },
@@ -145,18 +137,21 @@ const router = createRouter({
 // ==========================================
 // GARDIEN DE NAVIGATION (Sécurité)
 // ==========================================
-router.beforeEach((to, from, next) => {
-  // TEMPORAIRE : passe ces valeurs à true pendant le dev front
-  // pour naviguer librement sans être bloqué avant de brancher Pinia
-  const isAuthenticated = true
-  const isAdmin = true
+router.beforeEach(async (to) => {
+  const authStore = useAuthStore()
 
-  if (to.meta.requiresAdmin && !isAdmin) {
-    next({ name: 'home' })
-  } else if (to.meta.requiresAuth && !isAuthenticated) {
-    next({ name: 'home' })
-  } else {
-    next()
+  if (!authStore.isInitialized) {
+    await authStore.initAuth()
+  }
+
+  if (to.meta.requiresAdmin && !authStore.isAdmin) {
+    return authStore.isAuthenticated
+      ? { name: 'home' }
+      : { name: 'home', query: { auth: 'login', redirect: to.fullPath } }
+  }
+
+  if (to.meta.requiresAuth && !authStore.isAuthenticated) {
+    return { name: 'home', query: { auth: 'login', redirect: to.fullPath } }
   }
 })
 

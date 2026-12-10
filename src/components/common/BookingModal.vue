@@ -1,9 +1,16 @@
 <script setup>
 import { ref, computed, watch } from 'vue'
 import { Calendar, UserPlus, Anchor } from 'lucide-vue-next'
+import { useBookingStore } from '@/stores/bookingStore'
+import { useCalendarStore } from '@/stores/calendarStore'
+import { useSettingsStore } from '@/stores/settingsStore'
 import BaseModal from '@/components/common/BaseModal.vue'
 import BaseInput from '@/components/common/BaseInput.vue'
 import BaseButton from '@/components/common/BaseButton.vue'
+
+const bookingStore = useBookingStore()
+const calendarStore = useCalendarStore()
+const settingsStore = useSettingsStore()
 
 const props = defineProps({
   isOpen: {
@@ -18,52 +25,67 @@ const props = defineProps({
     type: Object,
     default: () => ({
       status: 'open',
+      remainingSpots: 0,
       availableSpots: 0,
       maxSpots: 15,
       label: '',
-      registrations: [],
+      bookings: [],
     }),
   },
 })
 
 const emit = defineEmits(['close', 'confirm'])
 
-// TEMPORAIRE : flotte et nom du membre simulés avant branchement API / authStore
-const ALL_BOATS = ['Bateau n°1', 'Bateau n°2', 'Bateau n°3']
-const CURRENT_MEMBER_NAME = 'Jean Dupont'
-
-const memberPassType = ref('pack') // 'pack' (lot de cartes) | 'daily' (achat carte journée)
+// Champs du formulaire
+const memberPassType = ref('pack') // 'pack' | 'daily'
 const memberCardNumber = ref('')
-const memberBoat = ref('')
+const memberBoatId = ref('')
 
 const hasGuest = ref(false)
 const guestName = ref('')
 const guestCardNumber = ref('')
-const guestBoat = ref('')
+const guestBoatId = ref('')
 
 const errorMessage = ref('')
 
+// Réinitialise le formulaire à chaque ouverture ou changement de date
 watch(
-  () => props.isOpen,
-  (opened) => {
-    if (opened) {
-      memberPassType.value = 'pack'
-      memberCardNumber.value = ''
-      memberBoat.value = ''
-      hasGuest.value = false
-      guestName.value = ''
-      guestCardNumber.value = ''
-      guestBoat.value = ''
-      errorMessage.value = ''
-    }
+  () => [props.isOpen, props.selectedDate],
+  ([opened]) => {
+    if (!opened) return
+
+    memberPassType.value = 'pack'
+    memberCardNumber.value = ''
+    memberBoatId.value = ''
+    hasGuest.value = false
+    guestName.value = ''
+    guestCardNumber.value = ''
+    guestBoatId.value = ''
+    errorMessage.value = ''
   },
 )
 
-watch(memberBoat, (newBoat) => {
-  if (newBoat && newBoat === guestBoat.value) {
-    guestBoat.value = ''
+// Empêche de sélectionner le même bateau pour le titulaire et l'invité
+watch(memberBoatId, (newBoatId) => {
+  if (newBoatId && newBoatId === guestBoatId.value) {
+    guestBoatId.value = ''
   }
 })
+
+// Priorité aux données temps réel renvoyées par GET /api/calendar/:date
+const liveDay = computed(() =>
+  calendarStore.selectedDay?.date === props.selectedDate ? calendarStore.selectedDay : null,
+)
+
+const remainingSpots = computed(
+  () =>
+    liveDay.value?.remainingSpots ??
+    props.dayInfo?.remainingSpots ??
+    props.dayInfo?.availableSpots ??
+    0,
+)
+
+const dayLabel = computed(() => liveDay.value?.label || props.dayInfo?.label || '')
 
 const formattedDate = computed(() => {
   if (!props.selectedDate) return ''
@@ -78,95 +100,99 @@ const formattedDate = computed(() => {
   return text.charAt(0).toUpperCase() + text.slice(1)
 })
 
-const canAddGuest = computed(() => (props.dayInfo?.availableSpots || 0) >= 2)
+const canAddGuest = computed(() => remainingSpots.value >= 2)
+
+watch(canAddGuest, (allowed) => {
+  if (!allowed) {
+    hasGuest.value = false
+  }
+})
 
 const availableBoats = computed(() => {
-  const bookedBoats = (props.dayInfo?.registrations || [])
-    .map((reg) => reg.boat)
-    .filter(Boolean)
-  return ALL_BOATS.filter((boat) => !bookedBoats.includes(boat))
+  const boats = liveDay.value?.boats || []
+  return boats
+    .filter((boat) => !boat.isBooked)
+    .map((boat) => ({ ...boat, id: boat._id || boat.id }))
 })
 
 const availableGuestBoats = computed(() =>
-  availableBoats.value.filter((boat) => boat !== memberBoat.value),
+  availableBoats.value.filter((boat) => boat.id !== memberBoatId.value),
 )
+
+const dailyCardPrice = computed(() => settingsStore.prices.cardWithoutBoat)
+const boatPrice = computed(() => settingsStore.boatSupplement)
 
 const totalSpots = computed(() => (hasGuest.value ? 2 : 1))
 
 const totalToPay = computed(() => {
   let total = 0
-  if (memberPassType.value === 'daily') total += 25
-  if (memberBoat.value) total += 10
-  if (hasGuest.value && guestBoat.value) total += 10
+  if (memberPassType.value === 'daily') total += dailyCardPrice.value
+  if (memberBoatId.value) total += boatPrice.value
+  if (hasGuest.value && guestBoatId.value) total += boatPrice.value
   return total
 })
 
-function handleSubmit() {
+const isBusy = computed(() => bookingStore.loading || calendarStore.loading)
+
+function handleClose() {
+  if (bookingStore.loading) return
+  emit('close')
+}
+
+async function handleSubmit() {
+  if (isBusy.value) return
   errorMessage.value = ''
 
+  if (!props.selectedDate) {
+    errorMessage.value = 'Aucune date sélectionnée.'
+    return
+  }
+
   if (memberPassType.value === 'pack' && !memberCardNumber.value.trim()) {
-    errorMessage.value = 'Veuillez saisir le numéro de la carte de votre lot.'
+    errorMessage.value = 'Veuillez saisir le numéro de votre carte de lot.'
     return
   }
-
-  if (hasGuest.value && !guestName.value.trim()) {
-    errorMessage.value = 'Veuillez renseigner le prénom et le nom de votre invité.'
-    return
-  }
-
-  if (hasGuest.value && !guestCardNumber.value.trim()) {
-    errorMessage.value = 'Veuillez saisir le numéro de la carte invité.'
-    return
-  }
-
-  if (totalSpots.value > (props.dayInfo?.availableSpots || 0)) {
-    errorMessage.value = "Il n'y a plus assez de places disponibles pour cette journée."
-    return
-  }
-
-  const now = Date.now()
-  const newEntries = [
-    {
-      id: now,
-      name: CURRENT_MEMBER_NAME,
-      // 'subscription' correspond au badge gris foncé (carte issue d'un lot) dans le calendrier
-      type: memberPassType.value === 'pack' ? 'subscription' : 'daily',
-      boat: memberBoat.value || null,
-    },
-  ]
 
   if (hasGuest.value) {
-    newEntries.push({
-      id: now + 1,
-      name: `${guestName.value.trim()} (Invité)`,
-      type: 'subscription',
-      boat: guestBoat.value || null,
-    })
+    if (!canAddGuest.value) {
+      errorMessage.value = 'Il ne reste pas assez de places pour inscrire un invité.'
+      return
+    }
+    if (!guestName.value.trim()) {
+      errorMessage.value = 'Veuillez renseigner le prénom et le nom de votre invité.'
+      return
+    }
+    if (!guestCardNumber.value.trim()) {
+      errorMessage.value = 'Veuillez saisir le numéro de la carte invité.'
+      return
+    }
   }
 
-  const boughtDailyCard = memberPassType.value === 'daily'
-  const requiresPayment = totalToPay.value > 0
+  try {
+    const booking = await bookingStore.createReservation({
+      bookingDate: props.selectedDate,
+      passType: memberPassType.value,
+      cardNumber: memberPassType.value === 'pack' ? memberCardNumber.value.trim() : undefined,
+      boatId: memberBoatId.value || null,
+      guest: hasGuest.value
+        ? {
+            name: guestName.value.trim(),
+            passType: 'guest_card',
+            cardNumber: guestCardNumber.value.trim(),
+            boatId: guestBoatId.value || null,
+          }
+        : null,
+    })
 
-  emit('confirm', {
-    date: props.selectedDate,
-    memberName: CURRENT_MEMBER_NAME,
-    memberPassType: memberPassType.value,
-    cardNumber: memberPassType.value === 'pack' ? memberCardNumber.value.trim() : null,
-    memberBoat: memberBoat.value || null,
-    hasGuest: hasGuest.value,
-    guestName: hasGuest.value ? guestName.value.trim() : '',
-    guestCardNumber: hasGuest.value ? guestCardNumber.value.trim() : null,
-    guestBoat: hasGuest.value ? guestBoat.value || null : null,
-    boughtDailyCard,
-    totalToPay: totalToPay.value,
-    requiresPayment,
-    entries: newEntries,
-  })
+    emit('confirm', booking)
+  } catch (err) {
+    errorMessage.value = err.message || 'Une erreur est survenue lors de la réservation.'
+  }
 }
 </script>
 
 <template>
-  <BaseModal :is-open="isOpen" title="Réserver une journée" @close="emit('close')">
+  <BaseModal :is-open="isOpen" title="Réserver une journée" @close="handleClose">
     <form class="booking-modal-form" @submit.prevent="handleSubmit">
       <!-- En-tête récapitulatif du jour -->
       <div class="booking-summary-bar">
@@ -175,13 +201,13 @@ function handleSubmit() {
           <span>{{ formattedDate }}</span>
         </div>
         <span class="booking-spots-badge">
-          {{ dayInfo.availableSpots }}
-          {{ dayInfo.availableSpots > 1 ? 'places libres' : 'place libre' }}
+          {{ remainingSpots }}
+          {{ remainingSpots > 1 ? 'places libres' : 'place libre' }}
         </span>
       </div>
 
-      <p v-if="dayInfo.label" class="booking-special-note">
-        Journée spéciale : <strong>{{ dayInfo.label }}</strong>
+      <p v-if="dayLabel" class="booking-special-note">
+        Journée spéciale : <strong>{{ dayLabel }}</strong>
       </p>
 
       <!-- Bloc 1 : Réservation du membre -->
@@ -200,7 +226,7 @@ function handleSubmit() {
           <label :class="['booking-radio-card', { 'is-selected': memberPassType === 'daily' }]">
             <input v-model="memberPassType" type="radio" value="daily" />
             <div>
-              <strong>Acheter une carte journalière (25 €)</strong>
+              <strong>Acheter une carte journalière ({{ dailyCardPrice }} €)</strong>
               <span>Paiement HelloAsso, carte envoyée par mail et imprimable</span>
             </div>
           </label>
@@ -211,22 +237,30 @@ function handleSubmit() {
           id="member-card-number"
           v-model="memberCardNumber"
           label="Numéro de la carte utilisée"
-          placeholder="Ex. 2012545"
+          placeholder="Ex. 2012503"
           required
         />
 
         <div class="form-group">
           <label for="member-boat" class="form-label booking-icon-label">
             <Anchor :size="16" />
-            <span>Option bateau (+10 €)</span>
+            <span>Option bateau (+{{ boatPrice }} €)</span>
           </label>
-          <select id="member-boat" v-model="memberBoat" class="form-control booking-select">
+          <select
+            id="member-boat"
+            v-model="memberBoatId"
+            class="form-control booking-select"
+            :disabled="calendarStore.loading"
+          >
             <option value="">Pêche du bord (sans bateau)</option>
-            <option v-for="boat in availableBoats" :key="boat" :value="boat">
-              {{ boat }}
+            <option v-for="boat in availableBoats" :key="boat.id" :value="boat.id">
+              Bateau n°{{ boat.boatNumber }} (Modèle {{ boat.model }})
             </option>
           </select>
-          <p v-if="availableBoats.length === 0" class="booking-helper-text">
+          <p v-if="calendarStore.loading" class="booking-helper-text">
+            Chargement des bateaux disponibles...
+          </p>
+          <p v-else-if="availableBoats.length === 0" class="booking-helper-text">
             Tous les bateaux sont déjà réservés pour cette date.
           </p>
         </div>
@@ -263,7 +297,7 @@ function handleSubmit() {
             id="guest-card-number"
             v-model="guestCardNumber"
             label="Numéro de la carte invité"
-            placeholder="Ex. 2012599"
+            placeholder="Ex. 20125INV"
             required
           />
 
@@ -272,12 +306,17 @@ function handleSubmit() {
               <Anchor :size="16" />
               <span>Bateau pour l'invité</span>
             </label>
-            <select id="guest-boat" v-model="guestBoat" class="form-control booking-select">
+            <select
+              id="guest-boat"
+              v-model="guestBoatId"
+              class="form-control booking-select"
+              :disabled="calendarStore.loading"
+            >
               <option value="">
-                {{ memberBoat ? 'Partage mon bateau / du bord' : 'Pêche du bord (sans bateau)' }}
+                {{ memberBoatId ? 'Partage mon bateau / du bord' : 'Pêche du bord (sans bateau)' }}
               </option>
-              <option v-for="boat in availableGuestBoats" :key="boat" :value="boat">
-                {{ boat }} (+10 €)
+              <option v-for="boat in availableGuestBoats" :key="boat.id" :value="boat.id">
+                Bateau n°{{ boat.boatNumber }} (+{{ boatPrice }} €)
               </option>
             </select>
           </div>
@@ -300,9 +339,11 @@ function handleSubmit() {
 
     <template #footer>
       <div class="modal-actions">
-        <BaseButton variant="secondary" @click="emit('close')">Annuler</BaseButton>
-        <BaseButton variant="accent" @click="handleSubmit">
-          Confirmer la réservation
+        <BaseButton variant="secondary" :disabled="bookingStore.loading" @click="handleClose">
+          Annuler
+        </BaseButton>
+        <BaseButton variant="accent" :disabled="isBusy" @click="handleSubmit">
+          {{ bookingStore.loading ? 'Validation en cours...' : 'Confirmer la réservation' }}
         </BaseButton>
       </div>
     </template>

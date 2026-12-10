@@ -59,6 +59,8 @@ const currentType = computed(() => {
         :placeholder="placeholder"
         :required="required"
         :disabled="disabled"
+        :aria-invalid="Boolean(error)"
+        :aria-describedby="error ? `${id}-error` : undefined"
         :class="['form-input', { 'has-icon': type === 'password', 'is-invalid': error }]"
       />
 
@@ -74,6 +76,6 @@ const currentType = computed(() => {
       </button>
     </div>
 
-    <p v-if="error" class="form-error">{{ error }}</p>
+    <p v-if="error" :id="`${id}-error`" class="form-error" role="alert">{{ error }}</p>
   </div>
 </template>

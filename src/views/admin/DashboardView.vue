@@ -1,41 +1,105 @@
 <script setup>
-import { ref, computed } from 'vue'
+import { ref, computed, onMounted } from 'vue'
+import { api } from '@/services/api'
+import { useSettingsStore } from '@/stores/settingsStore'
 
-// Données simulées avant branchement sur l'API / store Pinia
-const todayStats = ref({
-  registeredCount: 3,
-  maxSpots: 15,
-  boatsUsed: 2,
-  totalBoats: 5,
+const settingsStore = useSettingsStore()
+
+const daysByDate = ref({})
+const loading = ref(false)
+const errorMessage = ref('')
+
+function formatDateISO(date) {
+  const y = date.getFullYear()
+  const m = String(date.getMonth() + 1).padStart(2, '0')
+  const d = String(date.getDate()).padStart(2, '0')
+  return `${y}-${m}-${d}`
+}
+
+function formatShortLabel(date) {
+  const formatted = new Intl.DateTimeFormat('fr-FR', {
+    weekday: 'short',
+    day: 'numeric',
+    month: 'short',
+  }).format(date)
+  return formatted.charAt(0).toUpperCase() + formatted.slice(1)
+}
+
+function buildTargetDates() {
+  const base = new Date()
+  base.setHours(0, 0, 0, 0)
+
+  const dates = []
+  for (let offset = 0; offset <= 3; offset += 1) {
+    const d = new Date(base)
+    d.setDate(base.getDate() + offset)
+    dates.push({
+      iso: formatDateISO(d),
+      month: formatDateISO(d).slice(0, 7),
+      label: formatShortLabel(d),
+    })
+  }
+  return dates
+}
+
+const targetDates = buildTargetDates()
+const todayISO = targetDates[0].iso
+
+onMounted(async () => {
+  loading.value = true
+  errorMessage.value = ''
+
+  const uniqueMonths = [...new Set(targetDates.map((d) => d.month))]
+
+  const results = await Promise.allSettled([
+    ...uniqueMonths.map((month) => api.get('/calendar', { params: { month } })),
+    settingsStore.fetchSettings(),
+    settingsStore.fetchBoats(),
+  ])
+
+  const mergedDays = {}
+  let calendarFailed = false
+
+  for (let i = 0; i < uniqueMonths.length; i += 1) {
+    const res = results[i]
+    if (res.status === 'fulfilled' && Array.isArray(res.value?.days)) {
+      for (const day of res.value.days) {
+        mergedDays[day.date] = day
+      }
+    } else {
+      calendarFailed = true
+    }
+  }
+
+  daysByDate.value = mergedDays
+
+  if (calendarFailed) {
+    errorMessage.value = 'Impossible de charger toutes les données du tableau de bord.'
+  }
+
+  loading.value = false
 })
 
-const nextThreeDays = ref([
-  {
-    date: '2026-11-28',
-    label: 'Sam. 28 nov.',
-    status: 'closed',
-    registrations: [],
-  },
-  {
-    date: '2026-11-29',
-    label: 'Dim. 29 nov.',
-    status: 'open',
-    registrations: [
-      { id: 1, name: 'Alain Mercier', type: 'subscription', boat: null },
-      { id: 2, name: 'Jean Dupont', type: 'subscription', boat: 'Bateau n°3' },
-      { id: 3, name: 'Paul Lambert', type: 'subscription', boat: null },
-    ],
-  },
-  {
-    date: '2026-11-30',
-    label: 'Lun. 30 nov.',
-    status: 'open',
-    registrations: [
-      { id: 4, name: 'Michel Rivière', type: 'daily', boat: 'Bateau n°1' },
-      { id: 5, name: 'Thomas Garnier', type: 'subscription', boat: null },
-    ],
-  },
-])
+const todayData = computed(() => daysByDate.value[todayISO] || null)
+
+const todayStats = computed(() => {
+  const bookings = todayData.value?.bookings || []
+  const registeredCount = todayData.value?.bookedCount ?? bookings.length
+  const maxSpots =
+    todayData.value?.status === 'closed'
+      ? 0
+      : (todayData.value?.maxSpots ?? settingsStore.rules.maxCapacity)
+  const boatsUsed = bookings.filter((b) => Boolean(b.boatId || b.boatLabel)).length
+  const totalBoats = settingsStore.availableBoats.length
+
+  return {
+    registeredCount,
+    maxSpots,
+    boatsUsed,
+    totalBoats,
+    isClosed: todayData.value?.status === 'closed',
+  }
+})
 
 const occupancyPercent = computed(() => {
   if (!todayStats.value.maxSpots) return 0
@@ -45,22 +109,41 @@ const occupancyPercent = computed(() => {
   )
 })
 
+const nextThreeDays = computed(() =>
+  targetDates.slice(1).map(({ iso, label }) => {
+    const day = daysByDate.value[iso]
+    return {
+      date: iso,
+      label,
+      status: day?.status || 'unconfigured',
+      registrations: day?.bookings || [],
+    }
+  }),
+)
+
 function getRegistrationClass(reg) {
-  if (reg.boat) return 'reg-boat'
-  if (reg.type === 'subscription') return 'reg-subscription'
+  if (reg.boatLabel) return 'reg-boat'
+  if (reg.passType && reg.passType !== 'daily') return 'reg-subscription'
   return 'reg-daily'
 }
 </script>
 
 <template>
   <div class="admin-dashboard">
+    <div v-if="errorMessage" class="alert-box alert-danger" role="alert">
+      {{ errorMessage }}
+    </div>
+
     <!-- Ligne du haut : 2 blocs d'indicateurs -->
     <div class="admin-kpi-grid">
       <section class="admin-box kpi-card">
         <h2 class="kpi-title">Aujourd'hui</h2>
         <p class="kpi-subtitle">
-          {{ todayStats.registeredCount }}
-          {{ todayStats.registeredCount > 1 ? 'pêcheurs inscrits' : 'pêcheur inscrit' }}
+          <template v-if="todayStats.isClosed">Réservoir fermé</template>
+          <template v-else>
+            {{ todayStats.registeredCount }}
+            {{ todayStats.registeredCount > 1 ? 'pêcheurs inscrits' : 'pêcheur inscrit' }}
+          </template>
         </p>
 
         <div
@@ -79,6 +162,7 @@ function getRegistrationClass(reg) {
         <p class="kpi-highlight">
           {{ todayStats.boatsUsed }}
           {{ todayStats.boatsUsed > 1 ? 'bateaux utilisés' : 'bateau utilisé' }}
+          <span v-if="todayStats.totalBoats > 0"> / {{ todayStats.totalBoats }}</span>
         </p>
       </section>
     </div>
@@ -102,16 +186,16 @@ function getRegistrationClass(reg) {
           <ul v-else-if="day.registrations.length > 0" class="upcoming-registrations-list">
             <li
               v-for="(reg, index) in day.registrations"
-              :key="reg.id"
+              :key="reg.id || index"
               :class="['registered-item', getRegistrationClass(reg)]"
-              :title="reg.boat ? `${reg.name} - ${reg.boat}` : reg.name"
+              :title="reg.boatLabel ? `${reg.displayName} - ${reg.boatLabel}` : reg.displayName"
             >
-              {{ index + 1 }} - {{ reg.name }}
+              {{ index + 1 }} - {{ reg.displayName }}
             </li>
           </ul>
 
           <div v-else class="upcoming-day-empty">
-            Aucun inscrit
+            {{ day.status === 'unconfigured' ? 'Non configuré' : 'Aucun inscrit' }}
           </div>
         </article>
       </div>

@@ -1,5 +1,5 @@
 <script setup>
-import { ref } from 'vue'
+import { ref, onMounted } from 'vue'
 import { Pencil, Trash2, X } from 'lucide-vue-next'
 import { useSettingsStore } from '@/stores/settingsStore'
 import BaseModal from '@/components/common/BaseModal.vue'
@@ -10,11 +10,22 @@ const settingsStore = useSettingsStore()
 const isBoatFormOpen = ref(false)
 const editingBoatId = ref(null)
 const boatForm = ref({
-  number: '',
+  boatNumber: '',
   model: '',
 })
 const boatError = ref('')
 const boatToDelete = ref(null)
+const submitting = ref(false)
+const togglingBoatId = ref(null)
+
+onMounted(async () => {
+  boatError.value = ''
+  try {
+    await settingsStore.fetchBoats()
+  } catch (err) {
+    boatError.value = err.message || 'Impossible de charger la liste des bateaux.'
+  }
+})
 
 function openAddBoatForm() {
   boatError.value = ''
@@ -26,66 +37,110 @@ function openAddBoatForm() {
   editingBoatId.value = null
   const nextNumber =
     settingsStore.boats.length > 0
-      ? Math.max(...settingsStore.boats.map((b) => b.number)) + 1
+      ? Math.max(...settingsStore.boats.map((b) => Number(b.boatNumber) || 0)) + 1
       : 1
-  boatForm.value = { number: nextNumber, model: '' }
+  boatForm.value = { boatNumber: nextNumber, model: '' }
   isBoatFormOpen.value = true
 }
 
 function openEditBoatForm(boat) {
   boatError.value = ''
-  editingBoatId.value = boat.id
+  editingBoatId.value = boat._id
   boatForm.value = {
-    number: boat.number,
+    boatNumber: boat.boatNumber,
     model: boat.model,
   }
   isBoatFormOpen.value = true
 }
 
 function closeBoatForm() {
+  if (submitting.value) return
   isBoatFormOpen.value = false
   editingBoatId.value = null
   boatError.value = ''
 }
 
-function handleSaveBoat() {
+async function handleSaveBoat() {
+  if (submitting.value) return
   boatError.value = ''
 
-  const parsedNumber = Number(boatForm.value.number)
-  if (!boatForm.value.number || Number.isNaN(parsedNumber) || parsedNumber <= 0) {
+  const parsedNumber = Number(boatForm.value.boatNumber)
+  if (!boatForm.value.boatNumber || Number.isNaN(parsedNumber) || parsedNumber <= 0) {
     boatError.value = 'Veuillez saisir un numéro de bateau valide.'
     return
   }
 
-  if (!boatForm.value.model.trim()) {
+  const trimmedModel = boatForm.value.model.trim()
+  if (!trimmedModel) {
     boatError.value = 'Veuillez renseigner le modèle du bateau.'
     return
   }
 
   const duplicate = settingsStore.boats.find(
-    (b) => b.number === parsedNumber && b.id !== editingBoatId.value,
+    (b) => b.boatNumber === parsedNumber && b._id !== editingBoatId.value,
   )
   if (duplicate) {
     boatError.value = `Le Bateau n°${parsedNumber} existe déjà.`
     return
   }
 
-  if (editingBoatId.value !== null) {
-    settingsStore.updateBoat(editingBoatId.value, boatForm.value)
-  } else {
-    settingsStore.addBoat(boatForm.value)
-  }
+  submitting.value = true
+  try {
+    const payload = {
+      boatNumber: parsedNumber,
+      model: trimmedModel,
+    }
 
-  closeBoatForm()
+    if (editingBoatId.value !== null) {
+      await settingsStore.updateBoat(editingBoatId.value, payload)
+    } else {
+      await settingsStore.createBoat(payload)
+    }
+
+    isBoatFormOpen.value = false
+    editingBoatId.value = null
+  } catch (err) {
+    boatError.value = err.message || 'Erreur lors de l’enregistrement du bateau.'
+  } finally {
+    submitting.value = false
+  }
 }
 
-function confirmDeleteBoat() {
-  if (!boatToDelete.value) return
-  if (editingBoatId.value === boatToDelete.value.id) {
-    closeBoatForm()
+async function handleToggleAvailability(boat) {
+  if (togglingBoatId.value === boat._id) return
+  boatError.value = ''
+  togglingBoatId.value = boat._id
+
+  try {
+    await settingsStore.updateBoat(boat._id, {
+      isAvailable: !boat.isAvailable,
+    })
+  } catch (err) {
+    boatError.value = err.message || 'Impossible de modifier la disponibilité de ce bateau.'
+  } finally {
+    togglingBoatId.value = null
   }
-  settingsStore.deleteBoat(boatToDelete.value.id)
-  boatToDelete.value = null
+}
+
+async function confirmDeleteBoat() {
+  if (!boatToDelete.value || submitting.value) return
+  boatError.value = ''
+  submitting.value = true
+
+  try {
+    const targetId = boatToDelete.value._id
+    await settingsStore.deleteBoat(targetId)
+
+    if (editingBoatId.value === targetId) {
+      isBoatFormOpen.value = false
+      editingBoatId.value = null
+    }
+    boatToDelete.value = null
+  } catch (err) {
+    boatError.value = err.message || 'Impossible de supprimer ce bateau.'
+  } finally {
+    submitting.value = false
+  }
 }
 </script>
 
@@ -106,10 +161,11 @@ function confirmDeleteBoat() {
             <label for="boat-number" class="boat-field-label">Numéro</label>
             <input
               id="boat-number"
-              v-model="boatForm.number"
+              v-model.number="boatForm.boatNumber"
               type="number"
               min="1"
               class="settings-pill-input is-short"
+              :disabled="submitting"
               required
             />
           </div>
@@ -122,18 +178,22 @@ function confirmDeleteBoat() {
               type="text"
               class="settings-pill-input is-wide"
               placeholder="Ex. A, B, Fun Yak..."
+              :disabled="submitting"
               required
             />
           </div>
         </div>
 
         <div class="boat-inline-actions">
-          <button type="submit" class="btn-admin-create">Enregistrer</button>
+          <button type="submit" class="btn-admin-create" :disabled="submitting">
+            {{ submitting ? 'Enregistrement...' : 'Enregistrer' }}
+          </button>
           <button
             type="button"
             class="admin-icon-btn"
             aria-label="Fermer le formulaire bateau"
             title="Annuler"
+            :disabled="submitting"
             @click="closeBoatForm"
           >
             <X :size="18" />
@@ -158,22 +218,23 @@ function confirmDeleteBoat() {
           </thead>
 
           <tbody>
-            <tr v-for="boat in settingsStore.boats" :key="boat.id">
-              <td>Bateau n°{{ boat.number }}</td>
+            <tr v-for="boat in settingsStore.boats" :key="boat._id">
+              <td>Bateau n°{{ boat.boatNumber }}</td>
               <td>{{ boat.model }}</td>
               <td class="col-center">
                 <button
                   type="button"
                   role="switch"
-                  :aria-checked="boat.available"
-                  :aria-label="`Basculer la disponibilité du Bateau n°${boat.number}`"
+                  :aria-checked="boat.isAvailable"
+                  :aria-label="`Basculer la disponibilité du Bateau n°${boat.boatNumber}`"
                   :title="
-                    boat.available
+                    boat.isAvailable
                       ? 'Disponible (cliquer pour rendre indisponible)'
                       : 'Indisponible (cliquer pour rendre disponible)'
                   "
-                  :class="['availability-radio-btn', { 'is-available': boat.available }]"
-                  @click="settingsStore.toggleBoatAvailability(boat.id)"
+                  :class="['availability-radio-btn', { 'is-available': boat.isAvailable }]"
+                  :disabled="togglingBoatId === boat._id"
+                  @click="handleToggleAvailability(boat)"
                 />
               </td>
               <td class="col-actions">
@@ -181,7 +242,7 @@ function confirmDeleteBoat() {
                   <button
                     type="button"
                     class="admin-icon-btn"
-                    :aria-label="`Modifier Bateau n°${boat.number}`"
+                    :aria-label="`Modifier Bateau n°${boat.boatNumber}`"
                     title="Modifier"
                     @click="openEditBoatForm(boat)"
                   >
@@ -190,7 +251,7 @@ function confirmDeleteBoat() {
                   <button
                     type="button"
                     class="admin-icon-btn is-danger"
-                    :aria-label="`Supprimer Bateau n°${boat.number}`"
+                    :aria-label="`Supprimer Bateau n°${boat.boatNumber}`"
                     title="Supprimer"
                     @click="boatToDelete = boat"
                   >
@@ -200,7 +261,7 @@ function confirmDeleteBoat() {
               </td>
             </tr>
 
-            <tr v-if="settingsStore.boats.length === 0">
+            <tr v-if="!settingsStore.loading && settingsStore.boats.length === 0">
               <td colspan="4" class="admin-table-empty">
                 Aucun bateau enregistré pour le moment.
               </td>
@@ -213,18 +274,25 @@ function confirmDeleteBoat() {
     <BaseModal
       :is-open="boatToDelete !== null"
       title="Supprimer ce bateau ?"
-      @close="boatToDelete = null"
+      @close="!submitting && (boatToDelete = null)"
     >
       <p v-if="boatToDelete" class="cancel-confirm-text">
         Confirmez-vous la suppression du
-        <strong>Bateau n°{{ boatToDelete.number }}</strong> (Modèle {{ boatToDelete.model }}) ?
+        <strong>Bateau n°{{ boatToDelete.boatNumber }}</strong> (Modèle {{ boatToDelete.model }}) ?
       </p>
 
       <template #footer>
         <div class="modal-actions">
-          <BaseButton variant="secondary" @click="boatToDelete = null">Annuler</BaseButton>
-          <button type="button" class="btn-flow btn-flow-cancel" @click="confirmDeleteBoat">
-            Supprimer
+          <BaseButton variant="secondary" :disabled="submitting" @click="boatToDelete = null">
+            Annuler
+          </BaseButton>
+          <button
+            type="button"
+            class="btn-flow btn-flow-cancel"
+            :disabled="submitting"
+            @click="confirmDeleteBoat"
+          >
+            {{ submitting ? 'Suppression...' : 'Supprimer' }}
           </button>
         </div>
       </template>

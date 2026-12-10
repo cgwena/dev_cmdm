@@ -1,11 +1,14 @@
 <script setup>
 import { ref } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRouter, useRoute } from 'vue-router'
+import { useAuthStore } from '@/stores/authStore'
 import BaseCard from '@/components/common/BaseCard.vue'
 import BaseInput from '@/components/common/BaseInput.vue'
 import BaseButton from '@/components/common/BaseButton.vue'
 
 const router = useRouter()
+const route = useRoute()
+const authStore = useAuthStore()
 
 const email = ref('')
 const password = ref('')
@@ -17,10 +20,12 @@ const isLoading = ref(false)
 // const membershipUrl = 'https://www.helloasso.com'
 
 async function handleLogin() {
+  if (isLoading.value) return
   errorMessage.value = ''
   infoMessage.value = ''
 
-  if (!email.value || !password.value) {
+  const trimmedEmail = email.value.trim()
+  if (!trimmedEmail || !password.value) {
     errorMessage.value = 'Veuillez renseigner votre adresse e-mail et votre mot de passe.'
     return
   }
@@ -28,11 +33,19 @@ async function handleLogin() {
   isLoading.value = true
 
   try {
-    // TEMPORAIRE : redirection directe avant branchement de l'authentification
-    await new Promise((resolve) => setTimeout(resolve, 300))
-    router.push({ name: 'calendar' })
+    await authStore.login({
+      email: trimmedEmail,
+      password: password.value,
+    })
+
+    const redirect = typeof route.query.redirect === 'string' ? route.query.redirect : ''
+    if (redirect.startsWith('/')) {
+      await router.push(redirect)
+    } else {
+      await router.push({ name: authStore.isAdmin ? 'admin-dashboard' : 'calendar' })
+    }
   } catch (err) {
-    errorMessage.value = 'Identifiants incorrects. Veuillez réessayer.'
+    errorMessage.value = err.message || 'Identifiants incorrects. Veuillez réessayer.'
   } finally {
     isLoading.value = false
   }

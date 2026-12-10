@@ -60,14 +60,14 @@ import AppFooter from '@/components/common/AppFooter.vue'
   padding: 0.75rem 1rem;
 }
 
-.sidebar-nav {
+.admin-nav {
   display: flex;
   flex-direction: row;
   gap: 0.5rem;
   overflow-x: auto;
 }
 
-.sidebar-link {
+.admin-nav-link {
   color: var(--color-text-muted);
   text-decoration: none;
   padding: 0.6rem 0.9rem;
@@ -77,12 +77,12 @@ import AppFooter from '@/components/common/AppFooter.vue'
   transition: background-color 0.2s ease, color 0.2s ease;
 }
 
-.sidebar-link:hover {
+.admin-nav-link:hover {
   background-color: var(--color-bg);
   color: var(--color-text);
 }
 
-.sidebar-link.is-active {
+.admin-nav-link.is-active {
   background-color: rgba(74, 144, 226, 0.12);
   color: var(--color-primary);
   font-weight: 600;
@@ -108,7 +108,7 @@ import AppFooter from '@/components/common/AppFooter.vue'
     padding: 1.5rem 1rem;
   }
 
-  .sidebar-nav {
+  .admin-nav {
     flex-direction: column;
     position: sticky;
     top: calc(var(--header-height) + 1.5rem);

@@ -17,7 +17,12 @@ const props = defineProps({
     default: () => ({
       status: 'open',
       label: '',
+      registrations: [],
     }),
+  },
+  loading: {
+    type: Boolean,
+    default: false,
   },
 })
 
@@ -55,9 +60,11 @@ const formattedDate = computed(() => {
   return text.charAt(0).toUpperCase() + text.slice(1)
 })
 
+const registrationsCount = computed(() => props.dayInfo?.registrations?.length || 0)
+
 watch(
-  () => props.isOpen,
-  (opened) => {
+  () => [props.isOpen, props.selectedDate],
+  ([opened]) => {
     if (!opened) return
 
     const currentStatus = props.dayInfo?.status
@@ -102,14 +109,26 @@ function formatShortDate(dateISO) {
   return `${String(day).padStart(2, '0')}/${String(month).padStart(2, '0')}/${year}`
 }
 
+function handleClose() {
+  if (props.loading) return
+  emit('close')
+}
+
 function handleSubmit() {
+  if (props.loading) return
   errorMessage.value = ''
+
+  if (!props.selectedDate) {
+    errorMessage.value = 'Aucune date sélectionnée.'
+    return
+  }
 
   // Inclut une date d'exception saisie même si l'utilisateur n'a pas cliqué sur "+"
   const finalExceptions = [...exceptionDates.value]
   if (exceptionInput.value && !finalExceptions.includes(exceptionInput.value)) {
     finalExceptions.push(exceptionInput.value)
   }
+  finalExceptions.sort()
 
   if (recurrence.value === 'weekly') {
     if (selectedWeekdays.value.length === 0) {
@@ -126,21 +145,40 @@ function handleSubmit() {
     }
   }
 
-  emit('save', {
-    startDate: props.selectedDate,
+  const payload = {
+    date: props.selectedDate,
     status: status.value,
     label: message.value.trim(),
-    recurrence: recurrence.value,
-    weekdays: [...selectedWeekdays.value],
-    exceptionDates: finalExceptions,
-    endDate: endDate.value,
-  })
+    recurrence: recurrence.value === 'weekly' ? 'weekly' : 'none',
+  }
+
+  if (recurrence.value === 'weekly') {
+    payload.weekdays = [...selectedWeekdays.value]
+    payload.exceptions = finalExceptions
+    payload.endDate = endDate.value
+  }
+
+  emit('save', payload)
 }
 </script>
 
 <template>
-  <BaseModal :is-open="isOpen" :title="formattedDate" @close="emit('close')">
+  <BaseModal :is-open="isOpen" :title="formattedDate" @close="handleClose">
     <form class="admin-cal-form" @submit.prevent="handleSubmit">
+      <!-- Alerte si des réservations existent déjà sur cette date -->
+      <div
+        v-if="registrationsCount > 0"
+        :class="['alert-box', status === 'closed' ? 'alert-warning' : 'alert-info']"
+        role="status"
+      >
+        {{ registrationsCount }}
+        {{ registrationsCount > 1 ? 'pêcheurs sont déjà inscrits' : 'pêcheur est déjà inscrit' }}
+        sur cette journée.
+        <template v-if="status === 'closed'">
+          La fermeture n'annule pas automatiquement leurs réservations existantes.
+        </template>
+      </div>
+
       <!-- Choix du statut -->
       <div class="admin-cal-radios" role="radiogroup" aria-label="Statut de la journée">
         <label class="admin-cal-radio">
@@ -210,6 +248,7 @@ function handleSubmit() {
               v-model="exceptionInput"
               type="date"
               :min="selectedDate"
+              :max="endDate || undefined"
               class="admin-cal-date-input"
             />
             <button
@@ -258,10 +297,20 @@ function handleSubmit() {
 
     <template #footer>
       <div class="admin-cal-modal-actions">
-        <button type="button" class="btn-flow btn-flow-success" @click="handleSubmit">
-          Enregistrer
+        <button
+          type="button"
+          class="btn-flow btn-flow-success"
+          :disabled="loading"
+          @click="handleSubmit"
+        >
+          {{ loading ? 'Enregistrement...' : 'Enregistrer' }}
         </button>
-        <button type="button" class="btn-flow btn-flow-cancel" @click="emit('close')">
+        <button
+          type="button"
+          class="btn-flow btn-flow-cancel"
+          :disabled="loading"
+          @click="handleClose"
+        >
           Annuler
         </button>
       </div>
