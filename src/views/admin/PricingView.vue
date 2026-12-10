@@ -1,25 +1,85 @@
 <script setup>
-import { ref } from 'vue'
+import { ref, onMounted } from 'vue'
 import { useSettingsStore } from '@/stores/settingsStore'
 
 const settingsStore = useSettingsStore()
 
-const paramsForm = ref({ ...settingsStore.generalSettings })
+const paramsForm = ref({
+  cardWithoutBoat: settingsStore.prices.cardWithoutBoat,
+  cardWithBoat: settingsStore.prices.cardWithBoat,
+  pack10: settingsStore.prices.pack10,
+  pack25: settingsStore.prices.pack25,
+  maxCapacity: settingsStore.rules.maxCapacity,
+  maxSimultaneousBookings: settingsStore.rules.maxSimultaneousBookings,
+})
+
 const paramsMessage = ref('')
 const paramsError = ref('')
 
-function handleSaveParams() {
+function syncFormFromStore() {
+  paramsForm.value = {
+    cardWithoutBoat: settingsStore.prices.cardWithoutBoat,
+    cardWithBoat: settingsStore.prices.cardWithBoat,
+    pack10: settingsStore.prices.pack10,
+    pack25: settingsStore.prices.pack25,
+    maxCapacity: settingsStore.rules.maxCapacity,
+    maxSimultaneousBookings: settingsStore.rules.maxSimultaneousBookings,
+  }
+}
+
+onMounted(async () => {
+  paramsError.value = ''
+  try {
+    await settingsStore.fetchSettings()
+    syncFormFromStore()
+  } catch (err) {
+    paramsError.value = err.message || 'Impossible de charger les paramètres du réservoir.'
+  }
+})
+
+async function handleSaveParams() {
   paramsMessage.value = ''
   paramsError.value = ''
 
-  if (paramsForm.value.maxCapacity < 1 || paramsForm.value.maxSimultaneousBookings < 1) {
+  const { cardWithoutBoat, cardWithBoat, pack10, pack25, maxCapacity, maxSimultaneousBookings } =
+    paramsForm.value
+
+  if (cardWithoutBoat < 0 || cardWithBoat < 0 || pack10 < 0 || pack25 < 0) {
+    paramsError.value = 'Les tarifs ne peuvent pas être négatifs.'
+    return
+  }
+
+  if (cardWithBoat < cardWithoutBoat) {
+    paramsError.value =
+      'Le tarif avec bateau doit être supérieur ou égal au tarif sans bateau.'
+    return
+  }
+
+  if (maxCapacity < 1 || maxSimultaneousBookings < 1) {
     paramsError.value =
       'La jauge maximale et le nombre de réservations doivent être supérieurs à 0.'
     return
   }
 
-  settingsStore.updateGeneralSettings({ ...paramsForm.value })
-  paramsMessage.value = 'Les tarifs et règles de réservation ont bien été enregistrés.'
+  try {
+    await settingsStore.updateSettings({
+      prices: {
+        cardWithoutBoat: Number(cardWithoutBoat),
+        cardWithBoat: Number(cardWithBoat),
+        pack10: Number(pack10),
+        pack25: Number(pack25),
+      },
+      rules: {
+        maxCapacity: Number(maxCapacity),
+        maxSimultaneousBookings: Number(maxSimultaneousBookings),
+      },
+    })
+
+    syncFormFromStore()
+    paramsMessage.value = 'Les tarifs et règles de réservation ont bien été enregistrés.'
+  } catch (err) {
+    paramsError.value = err.message || 'Erreur lors de l’enregistrement des paramètres.'
+  }
 }
 </script>
 
@@ -34,11 +94,12 @@ function handleSaveParams() {
           <div class="settings-param-control">
             <input
               id="param-card-no-boat"
-              v-model.number="paramsForm.cardWithoutBoatPrice"
+              v-model.number="paramsForm.cardWithoutBoat"
               type="number"
               min="0"
               step="1"
               class="settings-pill-input is-short"
+              :disabled="settingsStore.loading"
             />
             <span class="settings-param-unit">€</span>
           </div>
@@ -49,26 +110,44 @@ function handleSaveParams() {
           <div class="settings-param-control">
             <input
               id="param-card-boat"
-              v-model.number="paramsForm.cardWithBoatPrice"
+              v-model.number="paramsForm.cardWithBoat"
               type="number"
               min="0"
               step="1"
               class="settings-pill-input is-short"
+              :disabled="settingsStore.loading"
             />
             <span class="settings-param-unit">€</span>
           </div>
         </div>
 
         <div class="settings-param-row">
-          <label for="param-pack-price" class="settings-param-label">Carnet</label>
+          <label for="param-pack-10" class="settings-param-label">Carnet de 10 cartes</label>
           <div class="settings-param-control">
             <input
-              id="param-pack-price"
-              v-model.number="paramsForm.packPrice"
+              id="param-pack-10"
+              v-model.number="paramsForm.pack10"
               type="number"
               min="0"
               step="1"
               class="settings-pill-input is-short"
+              :disabled="settingsStore.loading"
+            />
+            <span class="settings-param-unit">€</span>
+          </div>
+        </div>
+
+        <div class="settings-param-row">
+          <label for="param-pack-25" class="settings-param-label">Carnet de 25 cartes</label>
+          <div class="settings-param-control">
+            <input
+              id="param-pack-25"
+              v-model.number="paramsForm.pack25"
+              type="number"
+              min="0"
+              step="1"
+              class="settings-pill-input is-short"
+              :disabled="settingsStore.loading"
             />
             <span class="settings-param-unit">€</span>
           </div>
@@ -84,6 +163,7 @@ function handleSaveParams() {
               min="1"
               step="1"
               class="settings-pill-input is-short"
+              :disabled="settingsStore.loading"
             />
             <span class="settings-param-unit">pêcheurs</span>
           </div>
@@ -101,6 +181,7 @@ function handleSaveParams() {
               min="1"
               step="1"
               class="settings-pill-input is-short"
+              :disabled="settingsStore.loading"
             />
             <span class="settings-param-unit" />
           </div>
@@ -114,7 +195,9 @@ function handleSaveParams() {
         </div>
 
         <div class="settings-save-row">
-          <button type="submit" class="btn-admin-create">Enregistrer</button>
+          <button type="submit" class="btn-admin-create" :disabled="settingsStore.loading">
+            {{ settingsStore.loading ? 'Enregistrement...' : 'Enregistrer' }}
+          </button>
         </div>
       </form>
     </section>

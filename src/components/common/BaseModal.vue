@@ -1,5 +1,5 @@
 <script setup>
-import { onMounted, onUnmounted } from 'vue'
+import { onMounted, onUnmounted, watch, useId } from 'vue'
 import { X } from 'lucide-vue-next'
 
 const props = defineProps({
@@ -14,6 +14,7 @@ const props = defineProps({
 })
 
 const emit = defineEmits(['close'])
+const titleId = useId()
 
 function handleKeydown(event) {
   if (event.key === 'Escape' && props.isOpen) {
@@ -21,16 +22,33 @@ function handleKeydown(event) {
   }
 }
 
+watch(
+  () => props.isOpen,
+  (open) => {
+    document.body.style.overflow = open ? 'hidden' : ''
+  },
+  { immediate: true },
+)
+
 onMounted(() => window.addEventListener('keydown', handleKeydown))
-onUnmounted(() => window.removeEventListener('keydown', handleKeydown))
+
+onUnmounted(() => {
+  window.removeEventListener('keydown', handleKeydown)
+  document.body.style.overflow = ''
+})
 </script>
 
 <template>
   <Teleport to="body">
     <div v-if="isOpen" class="modal-backdrop" @click.self="emit('close')">
-      <div class="modal-container" role="dialog" aria-modal="true">
+      <div
+        class="modal-container"
+        role="dialog"
+        aria-modal="true"
+        :aria-labelledby="title ? titleId : undefined"
+      >
         <div class="modal-header">
-          <h3 class="modal-title">{{ title }}</h3>
+          <h3 :id="titleId" class="modal-title">{{ title }}</h3>
           <button
             type="button"
             class="modal-close"

@@ -30,7 +30,7 @@ function goBackToSummary() {
 
         <h1 class="summary-heading">Paiement sécurisé HelloAsso</h1>
         <p class="payment-amount">
-          Montant à régler : <strong>{{ booking.totalToPay }} €</strong>
+          Montant à régler : <strong>{{ booking.totalAmount }} €</strong>
         </p>
 
         <!-- TODO (HelloAsso) : intégrer ici le widget / redirection checkout HelloAsso -->

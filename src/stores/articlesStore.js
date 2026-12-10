@@ -1,108 +1,159 @@
+import { ref } from 'vue'
 import { defineStore } from 'pinia'
-import { ref, computed } from 'vue'
+import { api } from '@/services/api'
+
+function extractArticlesArray(data) {
+  if (Array.isArray(data)) return data
+  if (Array.isArray(data?.articles)) return data.articles
+  if (Array.isArray(data?.data)) return data.data
+  return []
+}
+
+function getArticleId(article) {
+  return article?._id || article?.id
+}
+
+function getPublishedFlag(article) {
+  return Boolean(article?.published ?? article?.isPublished)
+}
 
 export const useArticlesStore = defineStore('articles', () => {
-  const articles = ref([
-    {
-      id: 1,
-      title: 'Empoissonnement d’automne et ouverture de saison',
-      category: 'Actualité',
-      content:
-        'Un lâcher de truites arc-en-ciel et farios a été effectué cette semaine sur le plan d’eau.\n\nLes niveaux sont excellents et la clarté de l’eau permet déjà de belles pêches en sèche comme en nymphe. Pensez à réserver votre poste ou votre barque avant de vous déplacer.',
-      published: true,
-      pinned: false,
-      createdAt: '2026-11-18',
-    },
-    {
-      id: 2,
-      title: 'Rappel du règlement intérieur (pêche en no-kill)',
-      category: 'Règlement',
-      content:
-        'La pêche s’effectue exclusivement à la mouche fouettée avec des hameçons simples sans ardillon (ou ardillon écrasé).\n\nL’épuisette à mailles caoutchouc est obligatoire afin de préserver le mucus des poissons lors de la remise à l’eau.',
-      published: true,
-      pinned: true,
-      createdAt: '2026-11-05',
-    },
-    {
-      id: 3,
-      title: 'Concours amical du 29 novembre',
-      category: 'Événement',
-      content:
-        'Rendez-vous dès 8h00 au chalet du réservoir pour le café d’accueil et le tirage au sort des rotations.\n\nLa jauge est limitée à 12 pêcheurs sur cette journée spéciale.',
-      published: true,
-      pinned: false,
-      createdAt: '2026-11-12',
-    },
-    {
-      id: 4,
-      title: 'Fermeture annuelle de fin d’année (brouillon)',
-      category: 'Vie du club',
-      content:
-        'Le réservoir sera fermé les 24 et 25 décembre. Les horaires habituels reprendront dès le 26 décembre.',
-      published: false,
-      pinned: false,
-      createdAt: '2026-11-25',
-    },
-  ])
+  const publishedArticles = ref([])
+  const adminArticles = ref([])
+  const loading = ref(false)
+  const error = ref(null)
 
-  const publishedArticles = computed(() =>
-    [...articles.value]
-      .filter((article) => article.published)
-      .sort((a, b) => {
-        if (a.pinned !== b.pinned) return a.pinned ? -1 : 1
-        return b.createdAt.localeCompare(a.createdAt)
-      }),
-  )
-
-  function getTodayISO() {
-    const now = new Date()
-    const y = now.getFullYear()
-    const m = String(now.getMonth() + 1).padStart(2, '0')
-    const d = String(now.getDate()).padStart(2, '0')
-    return `${y}-${m}-${d}`
+  async function fetchPublishedArticles(category = '') {
+    loading.value = true
+    error.value = null
+    try {
+      const data = await api.get('/articles', {
+        params: category && category !== 'Tous' ? { category } : undefined,
+      })
+      const list = extractArticlesArray(data)
+      publishedArticles.value = list
+      return list
+    } catch (err) {
+      error.value = err.message
+      throw err
+    } finally {
+      loading.value = false
+    }
   }
 
-  function addArticle({ title, category, content, published, pinned }) {
-    const nextId =
-      articles.value.length > 0 ? Math.max(...articles.value.map((a) => a.id)) + 1 : 1
-
-    articles.value.unshift({
-      id: nextId,
-      title: title.trim(),
-      category,
-      content: content.trim(),
-      published: Boolean(published),
-      pinned: Boolean(pinned),
-      createdAt: getTodayISO(),
-    })
+  async function fetchAdminArticles(search = '') {
+    loading.value = true
+    error.value = null
+    try {
+      const data = await api.get('/articles/admin', {
+        params: search ? { search } : undefined,
+      })
+      const list = extractArticlesArray(data)
+      adminArticles.value = list
+      return list
+    } catch (err) {
+      error.value = err.message
+      throw err
+    } finally {
+      loading.value = false
+    }
   }
 
-  function updateArticle(id, { title, category, content, published, pinned }) {
-    const article = articles.value.find((a) => a.id === id)
-    if (!article) return
-    article.title = title.trim()
-    article.category = category
-    article.content = content.trim()
-    article.published = Boolean(published)
-    article.pinned = Boolean(pinned)
+  // Alias pratique si un composant appelle fetchArticles()
+  async function fetchArticles(options = {}) {
+    if (options?.includeDrafts) {
+      return fetchAdminArticles(options?.search || '')
+    }
+    return fetchPublishedArticles(options?.category || '')
   }
 
-  function togglePublished(id) {
-    const article = articles.value.find((a) => a.id === id)
-    if (!article) return
-    article.published = !article.published
+  async function createArticle(payload) {
+    error.value = null
+    try {
+      const created = await api.post('/articles', payload)
+      const article = created?.article || created?.data || created
+      if (article) {
+        adminArticles.value.unshift(article)
+        if (getPublishedFlag(article)) {
+          publishedArticles.value.unshift(article)
+        }
+      }
+      return article
+    } catch (err) {
+      error.value = err.message
+      throw err
+    }
   }
 
-  function deleteArticle(id) {
-    articles.value = articles.value.filter((a) => a.id !== id)
+  async function updateArticle(articleId, payload) {
+    error.value = null
+    try {
+      const updatedRaw = await api.patch(`/articles/${articleId}`, payload)
+      const updated = updatedRaw?.article || updatedRaw?.data || updatedRaw
+
+      const adminIndex = adminArticles.value.findIndex((a) => getArticleId(a) === articleId)
+      if (adminIndex !== -1) {
+        adminArticles.value[adminIndex] = updated
+      }
+
+      const pubIndex = publishedArticles.value.findIndex((a) => getArticleId(a) === articleId)
+      if (getPublishedFlag(updated)) {
+        if (pubIndex !== -1) {
+          publishedArticles.value[pubIndex] = updated
+        } else {
+          publishedArticles.value.unshift(updated)
+        }
+      } else if (pubIndex !== -1) {
+        publishedArticles.value.splice(pubIndex, 1)
+      }
+
+      return updated
+    } catch (err) {
+      error.value = err.message
+      throw err
+    }
+  }
+
+  async function togglePublished(article) {
+    const id = getArticleId(article)
+    const nextState = !getPublishedFlag(article)
+    return updateArticle(id, { published: nextState, isPublished: nextState })
+  }
+
+  async function deleteArticle(articleId) {
+    error.value = null
+    try {
+      await api.delete(`/articles/${articleId}`)
+      adminArticles.value = adminArticles.value.filter((a) => getArticleId(a) !== articleId)
+      publishedArticles.value = publishedArticles.value.filter(
+        (a) => getArticleId(a) !== articleId,
+      )
+    } catch (err) {
+      error.value = err.message
+      throw err
+    }
+  }
+
+  async function getPublishedArticleById(articleId) {
+    let found = publishedArticles.value.find((a) => getArticleId(a) === articleId)
+    if (found) return found
+
+    await fetchPublishedArticles()
+    return publishedArticles.value.find((a) => getArticleId(a) === articleId) || null
   }
 
   return {
-    articles,
     publishedArticles,
-    addArticle,
+    adminArticles,
+    loading,
+    error,
+    fetchPublishedArticles,
+    fetchAdminArticles,
+    fetchArticles,
+    createArticle,
     updateArticle,
     togglePublished,
     deleteArticle,
+    getPublishedArticleById,
   }
 })

@@ -2,7 +2,7 @@
 import { ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ArrowLeft } from 'lucide-vue-next'
-import { useMemberStore } from '@/stores/memberStore'
+import { useMemberStore } from '@/stores/membersStore'
 import BaseInput from '@/components/common/BaseInput.vue'
 
 const router = useRouter()

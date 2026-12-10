@@ -1,5 +1,5 @@
 <script setup>
-import { ref, computed } from 'vue'
+import { ref, computed, onMounted } from 'vue'
 import { Search, Pencil, Trash2, Pin } from 'lucide-vue-next'
 import { useArticlesStore } from '@/stores/articlesStore'
 import BaseModal from '@/components/common/BaseModal.vue'
@@ -14,7 +14,10 @@ const searchQuery = ref('')
 const isEditorModalOpen = ref(false)
 const editingArticleId = ref(null)
 const articleToDelete = ref(null)
+const pageError = ref('')
 const formError = ref('')
+const submitting = ref(false)
+const togglingArticleId = ref(null)
 
 const form = ref({
   title: '',
@@ -24,15 +27,25 @@ const form = ref({
   pinned: false,
 })
 
-const filteredArticles = computed(() => {
-  const query = searchQuery.value.trim().toLowerCase()
-  if (!query) return articlesStore.articles
+onMounted(async () => {
+  pageError.value = ''
+  try {
+    await articlesStore.fetchAdminArticles()
+  } catch (err) {
+    pageError.value = err.message || 'Impossible de charger les articles.'
+  }
+})
 
-  return articlesStore.articles.filter(
+const filteredArticles = computed(() => {
+  const list = Array.isArray(articlesStore.adminArticles) ? articlesStore.adminArticles : []
+  const query = searchQuery.value.trim().toLowerCase()
+  if (!query) return list
+
+  return list.filter(
     (article) =>
-      article.title.toLowerCase().includes(query) ||
-      article.category.toLowerCase().includes(query) ||
-      article.content.toLowerCase().includes(query),
+      (article.title || '').toLowerCase().includes(query) ||
+      (article.category || '').toLowerCase().includes(query) ||
+      (article.content || '').toLowerCase().includes(query),
   )
 })
 
@@ -40,10 +53,15 @@ const modalTitle = computed(() =>
   editingArticleId.value !== null ? 'Modifier l’article' : 'Créer un nouvel article',
 )
 
-function formatDateFR(dateISO) {
-  if (!dateISO) return ''
-  const [year, month, day] = dateISO.split('-').map(Number)
-  return new Intl.DateTimeFormat('fr-FR').format(new Date(year, month - 1, day))
+function formatDateFR(dateValue) {
+  if (!dateValue) return ''
+  const date =
+    typeof dateValue === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(dateValue)
+      ? new Date(...dateValue.split('-').map((n, i) => (i === 1 ? Number(n) - 1 : Number(n))))
+      : new Date(dateValue)
+
+  if (Number.isNaN(date.getTime())) return ''
+  return new Intl.DateTimeFormat('fr-FR').format(date)
 }
 
 function openCreateModal() {
@@ -61,49 +79,95 @@ function openCreateModal() {
 
 function openEditModal(article) {
   formError.value = ''
-  editingArticleId.value = article.id
+  editingArticleId.value = article._id
   form.value = {
     title: article.title,
     category: article.category,
     content: article.content,
-    published: article.published,
-    pinned: article.pinned,
+    published: Boolean(article.published),
+    pinned: Boolean(article.pinned),
   }
   isEditorModalOpen.value = true
 }
 
 function closeEditorModal() {
+  if (submitting.value) return
   isEditorModalOpen.value = false
   editingArticleId.value = null
   formError.value = ''
 }
 
-function handleSaveArticle() {
+async function handleSaveArticle() {
+  if (submitting.value) return
   formError.value = ''
 
-  if (!form.value.title.trim()) {
+  const title = form.value.title.trim()
+  const content = form.value.content.trim()
+
+  if (!title) {
     formError.value = 'Veuillez saisir un titre pour l’article.'
     return
   }
 
-  if (!form.value.content.trim()) {
+  if (!content) {
     formError.value = 'Veuillez saisir le contenu de l’article.'
     return
   }
 
-  if (editingArticleId.value !== null) {
-    articlesStore.updateArticle(editingArticleId.value, form.value)
-  } else {
-    articlesStore.addArticle(form.value)
-  }
+  submitting.value = true
+  try {
+    const payload = {
+      title,
+      category: form.value.category,
+      content,
+      published: form.value.published,
+      pinned: form.value.pinned,
+    }
 
-  closeEditorModal()
+    if (editingArticleId.value !== null) {
+      await articlesStore.updateArticle(editingArticleId.value, payload)
+    } else {
+      await articlesStore.createArticle(payload)
+    }
+
+    isEditorModalOpen.value = false
+    editingArticleId.value = null
+  } catch (err) {
+    formError.value = err.message || 'Erreur lors de l’enregistrement de l’article.'
+  } finally {
+    submitting.value = false
+  }
 }
 
-function confirmDeleteArticle() {
-  if (!articleToDelete.value) return
-  articlesStore.deleteArticle(articleToDelete.value.id)
-  articleToDelete.value = null
+async function handleTogglePublished(article) {
+  if (togglingArticleId.value === article._id) return
+  pageError.value = ''
+  togglingArticleId.value = article._id
+
+  try {
+    await articlesStore.updateArticle(article._id, {
+      published: !article.published,
+    })
+  } catch (err) {
+    pageError.value = err.message || 'Impossible de modifier le statut de publication.'
+  } finally {
+    togglingArticleId.value = null
+  }
+}
+
+async function confirmDeleteArticle() {
+  if (!articleToDelete.value || submitting.value) return
+  pageError.value = ''
+  submitting.value = true
+
+  try {
+    await articlesStore.deleteArticle(articleToDelete.value._id)
+    articleToDelete.value = null
+  } catch (err) {
+    pageError.value = err.message || 'Impossible de supprimer cet article.'
+  } finally {
+    submitting.value = false
+  }
 }
 </script>
 
@@ -129,6 +193,10 @@ function confirmDeleteArticle() {
       </button>
     </div>
 
+    <div v-if="pageError" class="alert-box alert-danger" role="alert">
+      {{ pageError }}
+    </div>
+
     <!-- Tableau des articles -->
     <div class="admin-table-wrapper">
       <table class="admin-members-table">
@@ -143,7 +211,7 @@ function confirmDeleteArticle() {
         </thead>
 
         <tbody>
-          <tr v-for="article in filteredArticles" :key="article.id">
+          <tr v-for="article in filteredArticles" :key="article._id">
             <td>
               <div class="article-title-cell">
                 <Pin
@@ -168,7 +236,8 @@ function confirmDeleteArticle() {
                     ? 'Cliquer pour passer en brouillon'
                     : 'Cliquer pour publier'
                 "
-                @click="articlesStore.togglePublished(article.id)"
+                :disabled="togglingArticleId === article._id"
+                @click="handleTogglePublished(article)"
               >
                 {{ article.published ? 'Publié' : 'Brouillon' }}
               </button>
@@ -197,7 +266,7 @@ function confirmDeleteArticle() {
             </td>
           </tr>
 
-          <tr v-if="filteredArticles.length === 0">
+          <tr v-if="!articlesStore.loading && filteredArticles.length === 0">
             <td colspan="5" class="admin-table-empty">
               Aucun article ne correspond à votre recherche.
             </td>
@@ -214,12 +283,18 @@ function confirmDeleteArticle() {
           v-model="form.title"
           label="Titre"
           placeholder="Ex. Empoissonnement de printemps"
+          :disabled="submitting"
           required
         />
 
         <div class="form-group">
           <label for="article-category" class="form-label">Catégorie</label>
-          <select id="article-category" v-model="form.category" class="form-control booking-select">
+          <select
+            id="article-category"
+            v-model="form.category"
+            class="form-control booking-select"
+            :disabled="submitting"
+          >
             <option v-for="cat in CATEGORIES" :key="cat" :value="cat">
               {{ cat }}
             </option>
@@ -234,18 +309,19 @@ function confirmDeleteArticle() {
             rows="6"
             class="article-textarea"
             placeholder="Rédigez les informations à afficher sur la page Informations..."
+            :disabled="submitting"
             required
           />
         </div>
 
         <div class="article-options-row">
           <label class="article-checkbox-label">
-            <input v-model="form.published" type="checkbox" />
+            <input v-model="form.published" type="checkbox" :disabled="submitting" />
             <span>Publier sur la page Informations</span>
           </label>
 
           <label class="article-checkbox-label">
-            <input v-model="form.pinned" type="checkbox" />
+            <input v-model="form.pinned" type="checkbox" :disabled="submitting" />
             <span>Épingler en haut de la page</span>
           </label>
         </div>
@@ -257,10 +333,20 @@ function confirmDeleteArticle() {
 
       <template #footer>
         <div class="admin-cal-modal-actions">
-          <button type="button" class="btn-flow btn-flow-success" @click="handleSaveArticle">
-            Enregistrer
+          <button
+            type="button"
+            class="btn-flow btn-flow-success"
+            :disabled="submitting"
+            @click="handleSaveArticle"
+          >
+            {{ submitting ? 'Enregistrement...' : 'Enregistrer' }}
           </button>
-          <button type="button" class="btn-flow btn-flow-cancel" @click="closeEditorModal">
+          <button
+            type="button"
+            class="btn-flow btn-flow-cancel"
+            :disabled="submitting"
+            @click="closeEditorModal"
+          >
             Annuler
           </button>
         </div>
@@ -271,7 +357,7 @@ function confirmDeleteArticle() {
     <BaseModal
       :is-open="articleToDelete !== null"
       title="Supprimer cet article ?"
-      @close="articleToDelete = null"
+      @close="!submitting && (articleToDelete = null)"
     >
       <p v-if="articleToDelete" class="cancel-confirm-text">
         Confirmez-vous la suppression définitive de l’article
@@ -280,9 +366,16 @@ function confirmDeleteArticle() {
 
       <template #footer>
         <div class="modal-actions">
-          <BaseButton variant="secondary" @click="articleToDelete = null">Annuler</BaseButton>
-          <button type="button" class="btn-flow btn-flow-cancel" @click="confirmDeleteArticle">
-            Supprimer
+          <BaseButton variant="secondary" :disabled="submitting" @click="articleToDelete = null">
+            Annuler
+          </BaseButton>
+          <button
+            type="button"
+            class="btn-flow btn-flow-cancel"
+            :disabled="submitting"
+            @click="confirmDeleteArticle"
+          >
+            {{ submitting ? 'Suppression...' : 'Supprimer' }}
           </button>
         </div>
       </template>

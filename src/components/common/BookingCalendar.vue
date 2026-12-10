@@ -3,16 +3,15 @@ import { ref, computed } from 'vue'
 import { ChevronLeft, ChevronRight } from 'lucide-vue-next'
 
 const props = defineProps({
-  /* Format attendu par date ISO :
-     '2026-12-04': {
+  /* Format attendu par date ISO (renvoyé par GET /api/calendar) :
+     '2026-12-05': {
        status: 'open', // 'open' | 'closed' | 'special'
-       availableSpots: 10,
+       remainingSpots: 12,
        maxSpots: 15,
+       bookedCount: 3,
        label: '',
-       registrations: [
-         { id: 1, name: 'Jean Dupont', type: 'subscription', boat: 'Bateau n°3' },
-         { id: 2, name: 'Alain Mercier', type: 'subscription', boat: null },
-         { id: 3, name: 'Paul Lambert', type: 'daily', boat: null },
+       bookings: [
+         { id: '...', displayName: 'Jean Dupont', passType: 'member_card', boatLabel: 'Bateau n°3' }
        ]
      }
   */
@@ -46,6 +45,10 @@ function formatDateISO(year, monthIndex, day) {
   return `${year}-${m}-${d}`
 }
 
+function getCurrentMonthISO() {
+  return `${currentYear.value}-${String(currentMonth.value + 1).padStart(2, '0')}`
+}
+
 const monthTitle = computed(() => {
   const date = new Date(currentYear.value, currentMonth.value, 1)
   const formatted = new Intl.DateTimeFormat('fr-FR', {
@@ -74,10 +77,10 @@ const calendarCells = computed(() => {
     const rawInfo = props.daysData[dateISO] || {}
     const info = {
       status: rawInfo.status || 'unconfigured',
-      availableSpots: rawInfo.availableSpots ?? 0,
+      availableSpots: rawInfo.remainingSpots ?? rawInfo.availableSpots ?? 0,
       maxSpots: rawInfo.maxSpots ?? 0,
       label: rawInfo.label || '',
-      registrations: rawInfo.registrations || [],
+      registrations: rawInfo.bookings || rawInfo.registrations || [],
     }
 
     const colIndex = (leadingEmptyDays + day - 1) % 7
@@ -112,7 +115,7 @@ function previousMonth() {
   } else {
     currentMonth.value -= 1
   }
-  emit('month-change', { year: currentYear.value, month: currentMonth.value + 1 })
+  emit('month-change', getCurrentMonthISO())
 }
 
 function nextMonth() {
@@ -122,18 +125,23 @@ function nextMonth() {
   } else {
     currentMonth.value += 1
   }
-  emit('month-change', { year: currentYear.value, month: currentMonth.value + 1 })
+  emit('month-change', getCurrentMonthISO())
 }
 
 function getRegistrationClass(reg) {
-  if (reg.boat) return 'reg-boat'
-  if (reg.type === 'subscription') return 'reg-subscription'
+  const boat = reg.boatLabel || reg.boat
+  const passType = reg.passType || reg.type
+
+  if (boat) return 'reg-boat'
+  if (passType && passType !== 'daily') return 'reg-subscription'
   return 'reg-daily'
 }
 
 function formatRegistrationLabel(reg, index) {
-  const base = `${index + 1} - ${reg.name}`
-  return reg.boat ? `${base} - ${reg.boat}` : base
+  const name = reg.displayName || reg.name || 'Pêcheur'
+  const boat = reg.boatLabel || reg.boat
+  const base = `${index + 1} - ${name}`
+  return boat ? `${base} - ${boat}` : base
 }
 
 function handleReserve(cell) {
